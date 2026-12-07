@@ -34,7 +34,7 @@ With the `exotune` sub-module, users can also perform retrievals directly on out
 The input data formats, stellar models, and fitted parameters are easily tunable using human-readable files and the code is fully parallelized to enable fast inferences. 
 
 # Statement of need
-The interpretation of high-precision exoplanet transmission spectra from facilities such as the Hubble Space Telescope (HST) and the James Webb Space Telescope (JWST) is increasingly dependent on a robust accounting for the effects of stellar contamination, particularly for small planets orbiting small stars. Despite a growing awareness of the Transit Light Source Effect (TLSE; [@Rackham:2018; @TRAPPIST1_JWST_2024]), the community currently lacks flexible, open-source tools that allow for robust modeling and retrieval of stellar contamination signatures.
+The interpretation of high-precision exoplanet transmission spectra from facilities such as the Hubble Space Telescope (HST) and the James Webb Space Telescope (JWST) is increasingly dependent on a robust accounting for the effects of stellar contamination, particularly for small planets orbiting small stars. Despite a growing awareness of the Transit Light Source Effect [TLSE, @Rackham:2018; @TRAPPIST1_JWST_2024], the community currently lacks flexible, open-source tools that allow for robust modeling and retrieval of stellar contamination signatures.
 Further, uncertainties in stellar models motivate flexible implementations with reproducible model setups supporting any user-specified stellar model source, such as PHOENIX or SPHINX model grids [@Husser:2013; @Iyer:2023].
 
 While some forward models have been developed to simulate the impact of stellar heterogeneity on transmission spectra, these tools are either not publicly available, computationally intractable due to their serial-mode-only implementation, part of much larger codes that require more advanced user training (e.g. atmospheric retrievals), or not designed for inference. Further, the community lacks frameworks that enable to retrieve stellar surface properties from both observed planetary transmission spectra and out-of-transit stellar spectra in a Bayesian context. This gap limits our ability to quantify uncertainties in exoplanet atmospheric properties and to test the robustness of atmospheric detections.
@@ -54,7 +54,7 @@ Retrievals can be run from the command line (`stctm_TLS`, `stctm_exotune`) or fr
 
 `exotune` retrievals on out-of-transit stellar spectra have an additional (optional) pre-processing step, allowing users to:
 
-- start from a full time-series of spectra as the input (e.g. the output from Stage 3 of the `Eureka!`[@bell_eureka_2022] pipeline which is widely used in the community), rather than simply a pre-computed stellar spectrum
+- start from a full time-series of spectra as the input (e.g. the output from Stage 3 of the `Eureka!` [@bell_eureka_2022] pipeline which is widely used in the community), rather than simply a pre-computed stellar spectrum
 - exclude certain time intervals/exposures (e.g. containing the transit) and wavelength ranges (e.g. saturated regions) when computing the median spectrum to perform the retrieval over
 
 For `exotune` retrievals, an error inflation parameter can be leveraged to account for the often-large mismatch between the data and stellar models.
@@ -80,8 +80,8 @@ Here are a few open-source codes that offer functionalities focused on retrieval
 - Retrievals on out-of-transit stellar spectra (Nested Sampling, serial run mode only): `StellarFit` [@Radica:2025]
 
 # Acknowledgements
-CPG thanks Warrick Ball for pre-review suggestions that improved the code documentation and ease of set-up for the user.`stctm` relies heavily on other Python libraries which include `numpy` [@harris2020array], `scipy` [@2020SciPy-NMeth], `astropy` [@astropy:2013; @astropy:2018], `matplotlib` [@Hunter:2007], `pandas`[@pandas:2020], `emcee`[@ForemanMackey:2013], `corner` [@corner], and `pysynphot` [@pysynphot]. 
-Users are also strongly encouraged to use `msg`[@Townsend:2023] to obtain the grids of stellar models used in the inference step. 
+CPG thanks Warrick Ball for pre-review suggestions that improved the code documentation and ease of set-up for the user. `stctm` relies heavily on other Python libraries which include `numpy` [@harris2020array], `scipy` [@2020SciPy-NMeth], `astropy` [@astropy:2013; @astropy:2018], `matplotlib` [@Hunter:2007], `pandas` [@pandas:2020], `emcee` [@ForemanMackey:2013], `corner` [@corner], and `pysynphot` [@pysynphot]. 
+Users are also strongly encouraged to use `msg` [@Townsend:2023] to obtain the grids of stellar models used in the inference step. 
 
 CPG also acknowledges support from the E. Margaret Burbidge Prize Postdoctoral Fellowship from the Brinson Foundation.
 She thanks R. MacDonald, O. Lim, and M. Radica for helpful conversations that helped shape `stctm`.
