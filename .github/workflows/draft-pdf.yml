@@ -4,6 +4,7 @@ on:
     paths:
       - joss/**
       - .github/workflows/draft-pdf.yml
+  workflow_dispatch:  # also allows running the workflow by hand from the Actions tab
 jobs:
   paper:
     runs-on: ubuntu-latest
