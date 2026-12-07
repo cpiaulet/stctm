@@ -13,14 +13,12 @@ setup(
     version=read_version(),
     packages=find_packages(),
     include_package_data=True,
-    install_requires=[
-        # dependencies can be managed in setup.cfg if you want,
-        # but leaving this here is fine if you prefer.
-    ],
+    package_data={"stctm": ["templates/*.toml"]},  # configuration file templates (stctm_init)
     entry_points={
         "console_scripts": [
             "stctm_TLS=stctm.cli.stctm_tls:main",
             "stctm_exotune=stctm.cli.stctm_exotune:main",  # ✅ added
+            "stctm_init=stctm.cli.stctm_init:main",
         ],
     },
 )

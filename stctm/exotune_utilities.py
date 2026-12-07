@@ -63,10 +63,13 @@ def convert_to_bool(x):
     if x is None:
         return False
     s = str(x).strip().lower()
-    if s in ("true", "t", "1", "yes", "y"):
+    if s in ("true", "t", "1", "yes", "y", "on"):
         return True
-    if s in ("false", "f", "0", "no", "n"):
+    if s in ("false", "f", "0", "no", "n", "off"):
         return False
+    if isinstance(x, str):
+        # flag unrecognized strings
+        raise argparse.ArgumentTypeError(f"Expected a boolean value (True/False), got '{x}'.")
     return bool(x)
 
 
@@ -143,7 +146,7 @@ def parse_mask_ranges(v):
 def preprocess_gaussians(params):
     """
     Pre-normalize Gaussian prior fields so the sru.parse_gaussian_inputs() forwarder
-    receives the shapes it expects.
+    receives the shapes it expects (see ``sru.normalize_gaussian_inputs``).
 
     Parameters
     ----------
@@ -155,35 +158,7 @@ def preprocess_gaussians(params):
     None
         Mutates 'gaussparanames' and 'hyperp_gausspriors' in params.
     """
-    # gaussparanames: "", None -> []; "A_B" -> ["A","B"]; list/array -> list
-    names = params.get("gaussparanames")
-    if names in (None, ""):
-        params["gaussparanames"] = []
-    elif isinstance(names, str):
-        params["gaussparanames"] = [n for n in names.split("_") if n != ""]
-    elif isinstance(names, (list, tuple, np.ndarray)):
-        params["gaussparanames"] = list(names)
-    else:
-        raise TypeError(f"Unsupported gaussparanames type: {type(names)}")
-
-    # hyperp_gausspriors: "", None -> [];
-    # "m1_s1|m2_s2" -> [[m1,s1],[m2,s2]];
-    # [m,s] -> [[m,s]];
-    # [[m1,s1],[m2,s2]] -> as-is
-    pri = params.get("hyperp_gausspriors")
-    if pri in (None, ""):
-        params["hyperp_gausspriors"] = []
-    elif isinstance(pri, str):
-        chunks = [c for c in pri.split("|") if c.strip() != ""]
-        params["hyperp_gausspriors"] = [[float(a), float(b)] for (a, b) in
-                                        [p.split("_") for p in chunks]]
-    elif isinstance(pri, (list, tuple)):
-        if len(pri) == 2 and all(isinstance(x, (int, float)) for x in pri):
-            params["hyperp_gausspriors"] = [[float(pri[0]), float(pri[1])]]
-        else:
-            params["hyperp_gausspriors"] = [[float(p[0]), float(p[1])] for p in pri]
-    else:
-        raise TypeError(f"Unsupported hyperp_gausspriors type: {type(pri)}")
+    sru.normalize_gaussian_inputs(params)
 
 
 
@@ -252,10 +227,8 @@ def load_as_dict(path):
     tuple
         (format, dict) where format is "ini" or "toml", and dict contains sections with keys/values.
     """
-    ext = (os.path.splitext(path)[1].lower() or "")
-    use_toml = ext in {".toml", ".tml", ".tom"}
-
-    if use_toml:
+    # format: TOML, or legacy INI
+    if sru.is_toml_path(path):
         with open(path, "rb") as f:
             data = tomli.load(f)
         return "toml", data
@@ -264,11 +237,12 @@ def load_as_dict(path):
     cp.read(path)
     sections = {}
     for sec in cp.sections():
-        sections[sec] = {k: v for k, v in cp.items(sec)}
+        # keys are looked up case-insensitively, as configparser stores them in lower case
+        sections[sec] = sru.CaseInsensitiveDict(cp.items(sec))
     return "ini", sections
 
 
-def parse_all_input_exotune_iniFile(config_path):
+def parse_all_input_exotune_iniFile(config_path, argv=None, overrides=None, return_overrides=False):
     """
     Parse an INI or TOML configuration file and command-line style arguments into a parameter dictionary.
 
@@ -277,89 +251,133 @@ def parse_all_input_exotune_iniFile(config_path):
 
     Parameters
     ----------
-    config_path : str
+    config_path : str or pathlib.Path
         Path to the configuration file (.ini or .toml).
+    argv : list of str or None, optional
+        Allows for command-line arg overrides (e.g. "-nsteps=2000"). If None (default),
+        they are read from ``sys.argv``
+        Pass argv=[] when calling from Python (e.g. a script or Jupyter notebook)
+    overrides : dict or None, optional
+        Parameter values that replace those read from the configuration file
+        (e.g. ``{"nsteps": 2000, "ncpu": 8}``).
+    return_overrides : bool, optional
+        If True, also return the parameters set through ``argv`` or ``overrides``
+        and the file paths made absolute (see Returns), e.g. to write them into the
+        copy of the configuration file saved with the results
+        (``sru.write_overrides_to_config``).
 
     Returns
     -------
     tuple
         - params : dict
             Dictionary of parameter names and values, normalized for downstream use.
+            File paths are absolute: relative paths in the configuration file are
+            relative to its folder (see ``sru.resolve_config_paths``).
         - label_run : str
             A label string describing the run, built from selected parameters.
+        - applied_overrides : dict
+            Only if ``return_overrides`` is True. ``{name: (section, value, reason)}`` for
+            each parameter set through ``argv`` or ``overrides`` (``reason`` "override";
+            values before normalization, as they would be written in the configuration
+            file), and each relative file path made absolute (``reason`` "path").
     """
+    config_path = str(config_path)
     fmt, cfg = load_as_dict(config_path)
 
     # ---- Argparse with defaults from config ----
     parser = argparse.ArgumentParser(description='Inputs for stellar contamination retrieval.')
 
+    # remember the configuration file section of each parameter
+    key_sections = dict()
+    def cget(section, key, **kwargs):
+        key_sections.setdefault(key, section)
+        return config_get(cfg, section, key, **kwargs)
+
     # [choice of inputs]
-    parser.add_argument('-label_obs', default=config_get(cfg, 'choice of inputs', 'label_obs'))
+    parser.add_argument('-label_obs', default=cget('choice of inputs', 'label_obs'))
     parser.add_argument('-start_from_timeseries',
-                        type=convert_to_bool, default=convert_to_bool(config_get(cfg, 'choice of inputs', 'start_from_timeseries')))
+                        type=convert_to_bool, default=convert_to_bool(cget('choice of inputs', 'start_from_timeseries')))
     parser.add_argument('-save_median_spectrum',
-                        type=convert_to_bool, default=convert_to_bool(config_get(cfg, 'choice of inputs', 'save_median_spectrum')))
+                        type=convert_to_bool, default=convert_to_bool(cget('choice of inputs', 'save_median_spectrum')))
     parser.add_argument('-path_save_median_spectrum',
-                        default=config_get(cfg, 'choice of inputs', 'path_save_median_spectrum', default=""))
+                        default=cget('choice of inputs', 'path_save_median_spectrum', default=""))
     parser.add_argument('-path_to_stellar_spec_ts',
-                        default=config_get(cfg, 'choice of inputs', 'path_to_stellar_spec_ts', default=""))
-    parser.add_argument('-path_to_spec', default=config_get(cfg, 'choice of inputs', 'path_to_spec'))
-    parser.add_argument('-spec_format', default=config_get(cfg, 'choice of inputs', 'spec_format'))
-    parser.add_argument('-stmodfile', default=config_get(cfg, 'choice of inputs', 'stmodfile'))
+                        default=cget('choice of inputs', 'path_to_stellar_spec_ts', default=""))
+    parser.add_argument('-path_to_spec', default=cget('choice of inputs', 'path_to_spec'))
+    parser.add_argument('-spec_format', default=cget('choice of inputs', 'spec_format'))
+    parser.add_argument('-stmodfile', default=cget('choice of inputs', 'stmodfile'))
 
     # [preprocessing]
-    parser.add_argument('-optimize_param', type=convert_to_bool, default=convert_to_bool(config_get(cfg, 'preprocessing', 'optimize_param')))
-    parser.add_argument('-obsmaskpattern', default=config_get(cfg, 'preprocessing', 'obsmaskpattern'))
-    parser.add_argument('-kern_size', default=config_get(cfg, 'preprocessing', 'kern_size', default=""))
-    parser.add_argument('-jd_range_mask', default=config_get(cfg, 'preprocessing', 'jd_range_mask', default=""))
-    parser.add_argument('-wave_range_mask', default=config_get(cfg, 'preprocessing', 'wave_range_mask', default=""))
+    parser.add_argument('-optimize_param', type=convert_to_bool, default=convert_to_bool(cget('preprocessing', 'optimize_param')))
+    parser.add_argument('-obsmaskpattern', default=cget('preprocessing', 'obsmaskpattern'))
+    parser.add_argument('-kern_size', default=cget('preprocessing', 'kern_size', default=""))
+    parser.add_argument('-jd_range_mask', default=cget('preprocessing', 'jd_range_mask', default=""))
+    parser.add_argument('-wave_range_mask', default=cget('preprocessing', 'wave_range_mask', default=""))
 
     # [saving options]
-    parser.add_argument('-save_fit', type=convert_to_bool, default=convert_to_bool(config_get(cfg, 'saving options', 'save_fit')))
-    parser.add_argument('-res_suffix', default=config_get(cfg, 'saving options', 'res_suffix'))
+    parser.add_argument('-save_fit', type=convert_to_bool, default=convert_to_bool(cget('saving options', 'save_fit')))
+    parser.add_argument('-res_suffix', default=cget('saving options', 'res_suffix'))
 
     # [stellar params]
-    parser.add_argument('-Teffstar', type=float, default=float(config_get(cfg, 'stellar params', 'Teffstar')))
-    parser.add_argument('-feh', type=float, default=float(config_get(cfg, 'stellar params', 'feh')))
-    parser.add_argument('-loggstar', type=float, default=float(config_get(cfg, 'stellar params', 'loggstar')))
-    parser.add_argument('-logg_phot_source', default=config_get(cfg, 'stellar params', 'logg_phot_source'))
-    parser.add_argument('-logg_phot_value', type=float, default=float(config_get(cfg, 'stellar params', 'logg_phot_value')))
+    parser.add_argument('-Teffstar', type=float, default=float(cget('stellar params', 'Teffstar')))
+    parser.add_argument('-feh', type=float, default=float(cget('stellar params', 'feh')))
+    parser.add_argument('-loggstar', type=float, default=float(cget('stellar params', 'loggstar')))
+    parser.add_argument('-logg_phot_source', default=cget('stellar params', 'logg_phot_source'))
+    parser.add_argument('-logg_phot_value', type=float, default=float(cget('stellar params', 'logg_phot_value')))
 
     # [stellar models]
-    parser.add_argument('-label_grid', default=config_get(cfg, 'stellar models', 'label_grid'))
-    parser.add_argument('-logg_range', default=config_get(cfg, 'stellar models', 'logg_range'))
-    parser.add_argument('-loggstep', type=float, default=float(config_get(cfg, 'stellar models', 'loggstep')))
-    parser.add_argument('-Teff_range', default=config_get(cfg, 'stellar models', 'Teff_range'))
-    parser.add_argument('-Teffstep', type=float, default=float(config_get(cfg, 'stellar models', 'Teffstep')))
-    parser.add_argument('-resPower_target', type=int, default=int(config_get(cfg, 'stellar models', 'resPower_target')))
-    parser.add_argument('-wave_range', default=config_get(cfg, 'stellar models', 'wave_range'))
+    parser.add_argument('-label_grid', default=cget('stellar models', 'label_grid'))
+    parser.add_argument('-logg_range', default=cget('stellar models', 'logg_range'))
+    parser.add_argument('-loggstep', type=float, default=float(cget('stellar models', 'loggstep')))
+    parser.add_argument('-Teff_range', default=cget('stellar models', 'Teff_range'))
+    parser.add_argument('-Teffstep', type=float, default=float(cget('stellar models', 'Teffstep')))
+    parser.add_argument('-resPower_target', type=int, default=int(cget('stellar models', 'resPower_target')))
+    parser.add_argument('-wave_range', default=cget('stellar models', 'wave_range'))
 
     # [MCMC params]
-    parser.add_argument('-parallel', type=convert_to_bool, default=convert_to_bool(config_get(cfg, 'MCMC params', 'parallel')))
-    parser.add_argument('-ncpu', type=int, default=int(config_get(cfg, 'MCMC params', 'ncpu')))
-    parser.add_argument('-nsteps', type=int, default=int(config_get(cfg, 'MCMC params', 'nsteps')))
-    parser.add_argument('-frac_burnin', type=float, default=float(config_get(cfg, 'MCMC params', 'frac_burnin')))
+    parser.add_argument('-parallel', type=convert_to_bool, default=convert_to_bool(cget('MCMC params', 'parallel')))
+    parser.add_argument('-ncpu', type=int, default=int(cget('MCMC params', 'ncpu')))
+    parser.add_argument('-nsteps', type=int, default=int(cget('MCMC params', 'nsteps')))
+    parser.add_argument('-frac_burnin', type=float, default=float(cget('MCMC params', 'frac_burnin')))
     # fitFscale is your original; accept fitDscale alias from your other module
-    fitFscale_default = config_get(cfg, 'MCMC params', 'fitFscale')
+    fitFscale_default = cget('MCMC params', 'fitFscale')
     if fitFscale_default is None:
-        fitFscale_default = config_get(cfg, 'MCMC params', 'fitDscale')  # alias
+        fitFscale_default = cget('MCMC params', 'fitDscale')  # alias
     parser.add_argument('-fitFscale', type=convert_to_bool, default=convert_to_bool(fitFscale_default))
     for param in ['fitspot', 'fitfac', 'fitThet', 'fitTphot', 'fitlogg_phot', 'fitlogg_het', 'fiterrInfl']:
-        parser.add_argument(f'-{param}', type=convert_to_bool, default=convert_to_bool(config_get(cfg, 'MCMC params', param)))
+        parser.add_argument(f'-{param}', type=convert_to_bool, default=convert_to_bool(cget('MCMC params', param)))
 
     # [priors]
-    parser.add_argument('-gaussparanames', default=config_get(cfg, 'priors', 'gaussparanames', default=""))
-    parser.add_argument('-hyperp_gausspriors', default=config_get(cfg, 'priors', 'hyperp_gausspriors', default=""))
-    parser.add_argument('-fitLogfSpotFac', default=config_get(cfg, 'priors', 'fitLogfSpotFac', default=""))
-    parser.add_argument('-hyperp_logpriors', default=config_get(cfg, 'priors', 'hyperp_logpriors', default=""))
+    parser.add_argument('-gaussparanames', default=cget('priors', 'gaussparanames', default=""))
+    parser.add_argument('-hyperp_gausspriors', default=cget('priors', 'hyperp_gausspriors', default=""))
+    parser.add_argument('-fitLogfSpotFac', default=cget('priors', 'fitLogfSpotFac', default=""))
+    parser.add_argument('-hyperp_logpriors', default=cget('priors', 'hyperp_logpriors', default=""))
 
     # [plotting]
-    parser.add_argument('-pad', type=float, default=float(config_get(cfg, 'plotting', 'pad')))
-    parser.add_argument('-target_resP', type=int, default=int(config_get(cfg, 'plotting', 'target_resP')))
+    parser.add_argument('-pad', type=float, default=float(cget('plotting', 'pad')))
+    parser.add_argument('-target_resP', type=int, default=int(cget('plotting', 'target_resP')))
 
-    # ---- CLI override parse ----
-    args, _unknown = parser.parse_known_args()
+    # ---- CLI override parse (argv=None falls back to sys.argv) ----
+    args, _unknown = parser.parse_known_args(argv)
     params = deepcopy(vars(args))
+
+    # parameters given explicitly in argv: parse again without the defaults
+    for action in parser._actions:
+        if action.dest in params:
+            action.default = argparse.SUPPRESS
+    explicit, _ = parser.parse_known_args(argv)
+    applied = dict(vars(explicit))
+
+    # ---- Apply overrides provided as arguments ----
+    if overrides:
+        bad_keys = [k for k in overrides if k not in params]
+        if bad_keys:
+            raise KeyError(f"Unknown parameter(s) in overrides: {bad_keys}. "
+                           f"Valid names are: {sorted(params)}")
+        for k, v in overrides.items():
+            # keep True/False options as bools
+            params[k] = convert_to_bool(v) if isinstance(params[k], bool) else v
+            applied[k] = params[k]
 
     # ---------- Normalization (works for INI strings and TOML arrays) ----------
     # masks
@@ -396,7 +414,12 @@ def parse_all_input_exotune_iniFile(config_path):
     # label
     label_run = f"Obs_{params['label_obs']}_Mod_{params['label_grid']}_Mask{params['obsmaskpattern']}"
 
+    # file paths: relative to the folder of the configuration file
+    resolved_paths = sru.resolve_config_paths(params, config_path, overridden=applied)
+
     print("\nDone with parsing!")
+    if return_overrides:
+        return params, label_run, sru.config_changes_for_run(applied, resolved_paths, key_sections)
     return params, label_run
 
 
@@ -2221,10 +2244,10 @@ def plot_maxlike_and_maxprob(spec, param, parabestfit, ind_maxprob, ind_bestfit,
     """
 
 
+    # get y-range of the base plot (this figure is only used for that: close it)
     fig, ax = spec.plot()
-    plt = ax.figure  # avoid flake warnings
-    # get y-range after base plot
     ymin, ymax = ax.get_ylim()
+    plt.close(fig)
     # where to write: slightly inside the right padding, near top
     text_x = np.max(spec.waveMax) + pad - pad / 4
     text_y = 0.95 * ymax

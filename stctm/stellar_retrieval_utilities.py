@@ -13,7 +13,7 @@ import astropy.constants as const
 import pdb
 import emcee
 import corner
-import pysynphot as psp
+import warnings
 import astropy.table as table
 import h5py
 import matplotlib.ticker as ticker
@@ -28,6 +28,10 @@ import configparser
 import argparse
 import shutil
 import os
+import re
+import json
+from pathlib import Path
+from datetime import datetime
 try:
     import tomllib as tomli  # Py 3.11+
 except Exception:
@@ -40,6 +44,31 @@ h = const.h.value
 
 
 ##  --- Processing inputs --- #
+
+class CaseInsensitiveDict(dict):
+    """
+    Dictionary with case-insensitive string keys, used for the sections of legacy INI
+    files: configparser stores keys in lower case, while the code looks them up with
+    their original names (e.g. "Teffstar"), as ``configparser.get`` used to.
+    """
+
+    def __init__(self, data=()):
+        super().__init__()
+        for k, v in dict(data).items():
+            self[k] = v
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key.lower(), value)
+
+    def __getitem__(self, key):
+        return super().__getitem__(key.lower())
+
+    def __contains__(self, key):
+        return super().__contains__(key.lower())
+
+    def get(self, key, default=None):
+        return super().get(key.lower(), default)
+
 
 def config_get(cfg, table, key, default=None, required=True):
     """
@@ -68,43 +97,326 @@ def config_get(cfg, table, key, default=None, required=True):
         return default
     return t[key]
 
-def parse_all_input_iniFile(iniFile):
+def is_toml_path(path):
+    """
+    True if the configuration file ``path`` is in TOML format, False for a legacy INI file.
+
+    The format is given by the extension (``.toml`` or ``.ini``). For other extensions,
+    e.g. the copies of the configuration file saved with the results (``.py``), the file
+    is read to check whether it is valid TOML.
+    """
+    ext = os.path.splitext(str(path))[1].lower()
+    if ext in {".toml", ".tml", ".tom"}:
+        return True
+    if ext in {".ini", ".cfg"}:
+        return False
+    try:
+        with open(path, "rb") as f:
+            tomli.load(f)
+        return True
+    except (tomli.TOMLDecodeError, UnicodeDecodeError):
+        return False
+
+
+# parameters of the configuration files that are paths to files
+# (relative paths are relative to the folder of the configuration file)
+CONFIG_PATH_KEYS = ["path_to_spec", "stmodfile", "path_to_stellar_spec_ts", "path_save_median_spectrum"]
+# among those, the files written by the code (only their folder has to exist)
+CONFIG_OUTPUT_PATH_KEYS = ["path_save_median_spectrum"]
+
+
+def path_is_usable(path, is_output=False):
+    """True if ``path`` exists (or, for a file to be written, if its folder exists)."""
+    path = Path(path)
+    return path.parent.is_dir() if is_output else path.exists()
+
+
+def resolve_config_paths(params, config_path, overridden=()):
+    """
+    Make the file paths in ``params`` absolute (in place).
+
+    Relative paths read from the configuration file are relative to the folder of the
+    configuration file. If a path does not exist there but does relative to the current
+    working directory (as in earlier versions of *stctm*), the latter is used and a
+    message is printed. Paths given as overrides (command line or ``overrides``) are
+    relative to the current working directory.
+
+    Parameters
+    ----------
+    params : dict
+        Parameters read from the configuration file (modified in place).
+    config_path : str or pathlib.Path
+        Path to the configuration file.
+    overridden : collection of str, optional
+        Names of the parameters that were given as overrides.
+
+    Returns
+    -------
+    dict
+        ``{name: absolute path}`` for each path that was changed.
+    """
+    config_dir = Path(config_path).resolve().parent
+    resolved = dict()
+    for key in CONFIG_PATH_KEYS:
+        value = params.get(key)
+        if not isinstance(value, str) or value.strip() == "":
+            continue
+        path = Path(value).expanduser()
+        if path.is_absolute():
+            new = path
+        elif key in overridden:
+            new = Path.cwd() / path
+        else:
+            new = config_dir / path
+            is_output = key in CONFIG_OUTPUT_PATH_KEYS
+            if not path_is_usable(new, is_output) and path_is_usable(Path.cwd() / path, is_output):
+                new = Path.cwd() / path
+                print(f"Note: {key} = '{value}' was not found relative to the folder of the "
+                      f"configuration file ({config_dir}), using the current working directory "
+                      f"instead: {new.resolve()}")
+        new = str(new.resolve())
+        if new != value:
+            params[key] = new
+            resolved[key] = new
+    return resolved
+
+
+def make_results_folder(results_root, name):
+    """
+    Create the folder where the outputs of a run are saved, and return its path.
+
+    The date and time are appended to the folder name (e.g.
+    ``<name>_20261202_15h43m31s``), so that each run gets its own folder and earlier
+    results are never overwritten. If a folder with that name already exists (runs
+    started within the same second), ``_2``, ``_3``, ... is appended.
+
+    Parameters
+    ----------
+    results_root : str or pathlib.Path
+        Parent folder (created if needed).
+    name : str
+        Name of the run.
+
+    Returns
+    -------
+    pathlib.Path
+    """
+    results_root = Path(results_root)
+    results_root.mkdir(parents=True, exist_ok=True)
+
+    base = name + "_" + datetime.now().strftime("%Y%m%d_%Hh%Mm%Ss")
+    folder = results_root / base
+    number = 1
+    while True:
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            number += 1
+            folder = results_root / f"{base}_{number}"
+
+
+def config_changes_for_run(applied, resolved_paths, key_sections):
+    """
+    Combine the parameters set as overrides and the file paths made absolute into
+    ``{name: (section, value, reason)}``, with ``reason`` "override" or "path"
+    (see :func:`write_overrides_to_config`).
+    """
+    changes = {k: (key_sections[k], v, "override") for k, v in applied.items()}
+    for k, v in resolved_paths.items():
+        changes[k] = (key_sections[k], v, changes[k][2] if k in changes else "path")
+    return changes
+
+
+def config_value_to_text(v, use_toml):
+    """Format a parameter value as it would be written in a TOML or INI configuration file."""
+    if isinstance(v, np.generic):
+        v = v.item()
+    if isinstance(v, np.ndarray):
+        v = v.tolist()
+    if use_toml:
+        if v is None:
+            return '""'
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, (int, float)):
+            return repr(v)
+        if isinstance(v, (list, tuple)):
+            return "[" + ", ".join(config_value_to_text(x, True) for x in v) + "]"
+        return json.dumps(str(v), ensure_ascii=False)  # quoted string
+    # legacy INI format
+    if v is None:
+        return ""
+    if isinstance(v, (list, tuple)):
+        if any(isinstance(x, (list, tuple)) for x in v):
+            # list of ranges: "min1_max1|min2_max2"
+            return "|".join(config_value_to_text(x, False) for x in v)
+        # range: "min_max"
+        return "_".join(str(x) for x in v)
+    return str(v)
+
+
+def write_overrides_to_config(config_path, applied_overrides, use_toml=None):
+    """
+    Write parameter overrides (e.g. given on the command line) into a configuration file.
+
+    Used on the copy of the configuration file saved with the results, so that it
+    contains the values actually used for the run. Each overridden line is kept as a
+    comment above the new value; parameters missing from the file are added to their
+    section. File paths are written as absolute paths, so that the copy can be used
+    from any folder. A summary comment is added at the top of the file.
+
+    Parameters
+    ----------
+    config_path : str or pathlib.Path
+        Configuration file to modify in place.
+    applied_overrides : dict
+        ``{name: (section, value, reason)}``, as returned by the parsers with
+        ``return_overrides=True``. ``reason`` is "override" for parameters set on the
+        command line or with ``overrides``, and "path" for relative file paths made
+        absolute (``(section, value)`` entries are treated as overrides).
+    use_toml : bool or None, optional
+        Whether the file is in TOML (True) or legacy INI (False) format.
+        Default: guessed from the extension of ``config_path``.
+    """
+    if not applied_overrides:
+        return
+    if use_toml is None:
+        use_toml = is_toml_path(config_path)
+
+    config_path = str(config_path)
+    with open(config_path) as f:
+        lines = f.read().splitlines()
+
+    def norm_section(name):
+        return name.replace("_", " ").strip().lower()
+
+    entries = {k: (tuple(v) + ("override",))[:3] for k, v in applied_overrides.items()}
+    for key, (section, value, reason) in entries.items():
+        text = config_value_to_text(value, use_toml)
+        key_re = re.compile(rf"^(\s*){re.escape(key)}\s*[=:]", re.IGNORECASE if not use_toml else 0)
+        ind = next((i for i, line in enumerate(lines) if key_re.match(line)), None)
+
+        if ind is not None:
+            indent = key_re.match(lines[ind]).group(1)
+            # TOML arrays may continue over several lines
+            last = ind
+            if use_toml:
+                depth = lines[ind].split("=", 1)[1].count("[") - lines[ind].split("=", 1)[1].count("]")
+                while depth > 0 and last + 1 < len(lines):
+                    last += 1
+                    depth += lines[last].count("[") - lines[last].count("]")
+            old = ["# " + line.strip() for line in lines[ind:last + 1]]
+            if reason == "path":
+                old[-1] += "    <- path in the original file, written as an absolute path"
+            else:
+                old[-1] += "    <- value in the original file, overridden for this run"
+            lines[ind:last + 1] = old + [f"{indent}{key} = {text}"]
+        else:
+            new = ["# added for this run (override, not in the original file)", f"{key} = {text}"]
+            header = next((i for i, line in enumerate(lines)
+                           if re.match(r"^\s*\[([^\[\]]+)\]\s*$", line)
+                           and norm_section(re.match(r"^\s*\[([^\[\]]+)\]", line).group(1)) == norm_section(section)),
+                          None)
+            if header is not None:
+                lines[header + 1:header + 1] = new
+            else:
+                name = section.replace(" ", "_") if use_toml else section.replace("_", " ")
+                lines += ["", f"[{name}]"] + new
+
+    header = ["# Copy of the configuration file used for this run."]
+    summary = ", ".join(f"{k} = {config_value_to_text(v, use_toml)}"
+                        for k, (s, v, reason) in entries.items() if reason == "override")
+    if summary:
+        header += [f"# Parameters overridden for this run (command line or Python): {summary}"]
+    paths = ", ".join(k for k, (s, v, reason) in entries.items() if reason == "path")
+    if paths:
+        header += [f"# File paths written as absolute paths: {paths}"]
+    lines = header + [""] + lines
+
+    with open(config_path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def str2bool(v):
+    """
+    Convert a command-line style string (or a bool) to a bool.
+
+    Parameters
+    ----------
+    v : str or bool
+        Value to convert. Accepted strings (case-insensitive):
+        true/false, t/f, yes/no, y/n, 1/0, on/off.
+
+    Returns
+    -------
+    bool
+    """
+    if isinstance(v, bool):
+        return v
+    s = str(v).strip().lower()
+    if s in ("true", "t", "yes", "y", "1", "on"):
+        return True
+    if s in ("false", "f", "no", "n", "0", "off"):
+        return False
+    raise argparse.ArgumentTypeError(f"Expected a boolean value (True/False), got '{v}'.")
+
+def parse_all_input_iniFile(iniFile, argv=None, overrides=None, return_overrides=False):
     """
     Parse a TOML (new, preferred) file,
     or a legacy INI configuration file and command-line style arguments into a parameter dictionary.
 
     Parameters
     ----------
-    iniFile : str
-        Path to the INI configuration file
+    iniFile : str or pathlib.Path
+        Path to the TOML (or legacy INI) configuration file
+    argv : list of str or None, optional
+        Command-line style overrides (e.g. "-nsteps=2000"). If None (default),
+        they are read from sys.argv, which is the behavior used by the command-line tools.
+        Pass argv=[] when calling from Python (e.g. a script or Jupyter notebook)
+        so that unrelated command-line arguments are ignored.
+    overrides : dict or None, optional
+        Parameter values that replace those read from the configuration file
+        (e.g. ``{"nsteps": 2000, "ncpu": 8}``). Keys must be valid parameter names.
+        Applied after ``argv``.
+    return_overrides : bool, optional
+        If True, also return the parameters set through ``argv`` or ``overrides``
+        and the file paths made absolute (see Returns), e.g. to write them into the
+        copy of the configuration file saved with the results
+        (:func:`write_overrides_to_config`).
 
     Returns
     -------
     params : dict
         A dictionary where keys are parameter names and values are parsed from the INI file.
         This dictionary can be used directly in downstream modeling and fitting code (after a bit of further parsing).
+        File paths are absolute: relative paths in the configuration file are relative to
+        its folder (see :func:`resolve_config_paths`).
+    applied_overrides : dict
+        Only if ``return_overrides`` is True. ``{name: (section, value, reason)}`` for
+        each parameter set through ``argv`` or ``overrides`` (``reason`` "override"),
+        and each relative file path made absolute (``reason`` "path"), with ``section``
+        the configuration file section it belongs to.
     """
 
+    iniFile = str(iniFile)
 
-    # Detect format by extension; prefer TOML
-    ext = (iniFile.split(".")[-1].lower() if "." in iniFile else "")
-    use_toml = ext in {"toml", "tml", "tom"}
+    # Detect format (TOML, or legacy INI)
+    use_toml = is_toml_path(iniFile)
 
     if use_toml:
         with open(iniFile, "rb") as f:
             cfg = tomli.load(f)
     else:
-        # Legacy INI path
+        # implementation for the previously used "ini" files
         cfp = configparser.ConfigParser()
         cfp.read(iniFile)
-        cfg = {
-            "paths_and_labels": dict(cfp.items("paths and labels")) if cfp.has_section("paths and labels") else {},
-            "stellar_params": dict(cfp.items("stellar params")) if cfp.has_section("stellar params") else {},
-            "stellar_models": dict(cfp.items("stellar models")) if cfp.has_section("stellar models") else {},
-            "MCMC_params": dict(cfp.items("MCMC params")) if cfp.has_section("MCMC params") else {},
-            "priors": dict(cfp.items("priors")) if cfp.has_section("priors") else {},
-            "plotting": dict(cfp.items("plotting")) if cfp.has_section("plotting") else {},
-        }
+        # (keys are looked up case-insensitively, as configparser stores them in lower case)
+        sections = {"paths_and_labels": "paths and labels", "stellar_params": "stellar params",
+                    "stellar_models": "stellar models", "MCMC_params": "MCMC params",
+                    "priors": "priors", "plotting": "plotting"}
+        cfg = {name: CaseInsensitiveDict(cfp.items(sec) if cfp.has_section(sec) else {})
+               for name, sec in sections.items()}
         # Cast booleans
         if "save_fit" in cfg["paths_and_labels"]:
             cfg["paths_and_labels"]["save_fit"] = cfp.getboolean("paths and labels", "save_fit")
@@ -116,55 +428,79 @@ def parse_all_input_iniFile(iniFile):
     # Build argparse using config defaults to enable CLI overrides
     parser = argparse.ArgumentParser(description='Inputs for stellar contamination retrieval.')
 
+    # remember the configuration file section of each parameter
+    key_sections = dict()
+    def cget(section, key, **kwargs):
+        key_sections[key] = section
+        return config_get(cfg, section, key, **kwargs)
+
     # --- [paths_and_labels] ---
-    parser.add_argument('-path_to_spec', default=config_get(cfg, 'paths_and_labels', 'path_to_spec'))
-    parser.add_argument('-spec_format', default=config_get(cfg, 'paths_and_labels', 'spec_format'))
-    parser.add_argument('-stmodfile', default=config_get(cfg, 'paths_and_labels', 'stmodfile'))
-    parser.add_argument('-save_fit', type=bool, default=bool(config_get(cfg, 'paths_and_labels', 'save_fit')))
-    parser.add_argument('-res_suffix', default=config_get(cfg, 'paths_and_labels', 'res_suffix'))
+    parser.add_argument('-path_to_spec', default=cget('paths_and_labels', 'path_to_spec'))
+    parser.add_argument('-spec_format', default=cget('paths_and_labels', 'spec_format'))
+    parser.add_argument('-stmodfile', default=cget('paths_and_labels', 'stmodfile'))
+    parser.add_argument('-save_fit', type=str2bool, default=bool(cget('paths_and_labels', 'save_fit')))
+    parser.add_argument('-res_suffix', default=cget('paths_and_labels', 'res_suffix'))
 
     # --- [stellar_params] ---
-    parser.add_argument('-Teffstar', type=float, default=float(config_get(cfg, 'stellar_params', 'Teffstar')))
-    parser.add_argument('-feh', type=float, default=float(config_get(cfg, 'stellar_params', 'feh')))
-    parser.add_argument('-loggstar', type=float, default=float(config_get(cfg, 'stellar_params', 'loggstar')))
-    parser.add_argument('-logg_phot_source', default=config_get(cfg, 'stellar_params', 'logg_phot_source'))
+    parser.add_argument('-Teffstar', type=float, default=float(cget('stellar_params', 'Teffstar')))
+    parser.add_argument('-feh', type=float, default=float(cget('stellar_params', 'feh')))
+    parser.add_argument('-loggstar', type=float, default=float(cget('stellar_params', 'loggstar')))
+    parser.add_argument('-logg_phot_source', default=cget('stellar_params', 'logg_phot_source'))
     parser.add_argument('-logg_phot_value', type=float,
-                        default=float(config_get(cfg, 'stellar_params', 'logg_phot_value')))
+                        default=float(cget('stellar_params', 'logg_phot_value')))
     parser.add_argument('-logg_het_default_source',
-                        default=config_get(cfg, 'stellar_params', 'logg_het_default_source'))
+                        default=cget('stellar_params', 'logg_het_default_source'))
     parser.add_argument('-logg_het_value', type=float,
-                        default=float(config_get(cfg, 'stellar_params', 'logg_het_value')))
+                        default=float(cget('stellar_params', 'logg_het_value')))
 
     # --- [stellar_models] ---
-    parser.add_argument('-logg_range', default=config_get(cfg, 'stellar_models', 'logg_range'))
-    parser.add_argument('-loggstep', type=float, default=float(config_get(cfg, 'stellar_models', 'loggstep')))
-    parser.add_argument('-Teff_range', default=config_get(cfg, 'stellar_models', 'Teff_range'))
-    parser.add_argument('-Teffstep', type=float, default=float(config_get(cfg, 'stellar_models', 'Teffstep')))
+    parser.add_argument('-logg_range', default=cget('stellar_models', 'logg_range'))
+    parser.add_argument('-loggstep', type=float, default=float(cget('stellar_models', 'loggstep')))
+    parser.add_argument('-Teff_range', default=cget('stellar_models', 'Teff_range'))
+    parser.add_argument('-Teffstep', type=float, default=float(cget('stellar_models', 'Teffstep')))
     parser.add_argument('-resPower_target', type=int,
-                        default=int(config_get(cfg, 'stellar_models', 'resPower_target')))
-    parser.add_argument('-wave_range', default=config_get(cfg, 'stellar_models', 'wave_range'))
+                        default=int(cget('stellar_models', 'resPower_target')))
+    parser.add_argument('-wave_range', default=cget('stellar_models', 'wave_range'))
 
     # --- [MCMC_params] ---
-    parser.add_argument('-parallel', type=bool, default=bool(config_get(cfg, 'MCMC_params', 'parallel')))
-    parser.add_argument('-ncpu', type=int, default=int(config_get(cfg, 'MCMC_params', 'ncpu')))
-    parser.add_argument('-nsteps', type=int, default=int(config_get(cfg, 'MCMC_params', 'nsteps')))
-    parser.add_argument('-frac_burnin', type=float, default=float(config_get(cfg, 'MCMC_params', 'frac_burnin')))
+    parser.add_argument('-parallel', type=str2bool, default=bool(cget('MCMC_params', 'parallel')))
+    parser.add_argument('-ncpu', type=int, default=int(cget('MCMC_params', 'ncpu')))
+    parser.add_argument('-nsteps', type=int, default=int(cget('MCMC_params', 'nsteps')))
+    parser.add_argument('-frac_burnin', type=float, default=float(cget('MCMC_params', 'frac_burnin')))
     for param in ['fitspot', 'fitfac', 'fitThet', 'fitTphot', 'fitlogg_phot', 'fitlogg_het', 'fitDscale']:
-        parser.add_argument(f'-{param}', type=bool, default=bool(config_get(cfg, 'MCMC_params', param)))
+        parser.add_argument(f'-{param}', type=str2bool, default=bool(cget('MCMC_params', param)))
 
     # --- [priors] ---
-    parser.add_argument('-gaussparanames', default=config_get(cfg, 'priors', 'gaussparanames'))
-    parser.add_argument('-hyperp_gausspriors', default=config_get(cfg, 'priors', 'hyperp_gausspriors'))
-    parser.add_argument('-fitLogfSpotFac', default=config_get(cfg, 'priors', 'fitLogfSpotFac'))
-    parser.add_argument('-hyperp_logpriors', default=config_get(cfg, 'priors', 'hyperp_logpriors'))
+    parser.add_argument('-gaussparanames', default=cget('priors', 'gaussparanames'))
+    parser.add_argument('-hyperp_gausspriors', default=cget('priors', 'hyperp_gausspriors'))
+    parser.add_argument('-fitLogfSpotFac', default=cget('priors', 'fitLogfSpotFac'))
+    parser.add_argument('-hyperp_logpriors', default=cget('priors', 'hyperp_logpriors'))
 
     # --- [plotting] ---
-    parser.add_argument('-pad', type=float, default=float(config_get(cfg, 'plotting', 'pad')))
-    parser.add_argument('-target_resP', type=int, default=int(config_get(cfg, 'plotting', 'target_resP')))
+    parser.add_argument('-pad', type=float, default=float(cget('plotting', 'pad')))
+    parser.add_argument('-target_resP', type=int, default=int(cget('plotting', 'target_resP')))
 
-    # Parse
-    args, unknown = parser.parse_known_args()
+    # Parse (argv=None falls back to sys.argv, as for the command-line tools)
+    args, unknown = parser.parse_known_args(argv)
     params = deepcopy(args.__dict__)
+
+    # parameters given explicitly in argv: parse again without the defaults
+    for action in parser._actions:
+        if action.dest in params:
+            action.default = argparse.SUPPRESS
+    explicit, _ = parser.parse_known_args(argv)
+    applied = dict(vars(explicit))
+
+    # Apply overrides provided as arguments
+    if overrides:
+        bad_keys = [k for k in overrides if k not in params]
+        if bad_keys:
+            raise KeyError(f"Unknown parameter(s) in overrides: {bad_keys}. "
+                           f"Valid names are: {sorted(params)}")
+        for k, v in overrides.items():
+            # keep True/False options as bools even if given as strings (e.g. "False")
+            params[k] = str2bool(v) if isinstance(params[k], bool) else v
+            applied[k] = params[k]
 
     # Normalize list-like fields
     for key in ("logg_range", "wave_range"):
@@ -176,9 +512,17 @@ def parse_all_input_iniFile(iniFile):
     if isinstance(params["Teff_range"], (list, tuple)):
         params["Teff_range"] = list(params["Teff_range"])
 
+    # Gaussian priors given as strings in legacy INI files ("Tphot", "2566_70")
+    normalize_gaussian_inputs(params)
+
     if params["parallel"] is False:
         params["ncpu"] = 1
 
+    # file paths: relative to the folder of the configuration file
+    resolved_paths = resolve_config_paths(params, iniFile, overridden=applied)
+
+    if return_overrides:
+        return params, config_changes_for_run(applied, resolved_paths, key_sections)
     return params
 
 
@@ -356,6 +700,55 @@ def init_default_and_fitted_param_fromDict(input_para, Dscale_guess=7000):
         fitparanames.append("dlogg_het")
 
     return param, fitparanames
+
+
+def normalize_gaussian_inputs(params):
+    """
+    Bring the Gaussian prior settings to the shapes expected by :func:`parse_gaussian_inputs`,
+    for both TOML (lists) and legacy INI (strings) configuration files.
+
+    - gaussparanames: "" or None -> []; "A_B" -> ["A", "B"]; list/array -> list
+    - hyperp_gausspriors: "" or None -> []; "m1_s1|m2_s2" -> [[m1, s1], [m2, s2]];
+      [m, s] -> [[m, s]]; [[m1, s1], [m2, s2]] -> as is (as floats)
+
+    Parameters
+    ----------
+    params : dict
+        Parameter dictionary, modified in place.
+
+    Returns
+    -------
+    None
+    """
+    # gaussparanames: "", None -> []; "A_B" -> ["A","B"]; list/array -> list
+    names = params.get("gaussparanames")
+    if names in (None, ""):
+        params["gaussparanames"] = []
+    elif isinstance(names, str):
+        params["gaussparanames"] = [n for n in names.split("_") if n != ""]
+    elif isinstance(names, (list, tuple, np.ndarray)):
+        params["gaussparanames"] = list(names)
+    else:
+        raise TypeError(f"Unsupported gaussparanames type: {type(names)}")
+
+    # hyperp_gausspriors: "", None -> [];
+    # "m1_s1|m2_s2" -> [[m1,s1],[m2,s2]];
+    # [m,s] -> [[m,s]];
+    # [[m1,s1],[m2,s2]] -> as-is
+    pri = params.get("hyperp_gausspriors")
+    if pri in (None, ""):
+        params["hyperp_gausspriors"] = []
+    elif isinstance(pri, str):
+        chunks = [c for c in pri.split("|") if c.strip() != ""]
+        params["hyperp_gausspriors"] = [[float(a), float(b)] for (a, b) in
+                                        [p.split("_") for p in chunks]]
+    elif isinstance(pri, (list, tuple)):
+        if len(pri) == 2 and all(isinstance(x, (int, float)) for x in pri):
+            params["hyperp_gausspriors"] = [[float(pri[0]), float(pri[1])]]
+        else:
+            params["hyperp_gausspriors"] = [[float(p[0]), float(p[1])] for p in pri]
+    else:
+        raise TypeError(f"Unsupported hyperp_gausspriors type: {type(pri)}")
 
 
 def parse_gaussian_inputs(input_para):
@@ -738,6 +1131,42 @@ def make_wavelength_array(wv_min_um=0.2, wv_max_um=6.0, resPower=1000, use_pymsg
         return wv_array[1:-1], wv_edges
 
 
+def import_pysynphot_phoenix():
+    """
+    Import pysynphot to load PHOENIX models (``use_pymsg=False``), after checking that
+    its reference data are available.
+
+    pysynphot reads its data from the folder given by the ``PYSYN_CDBS`` environment
+    variable, which must contain the PHOENIX models in ``grid/phoenix/`` (from
+    ``synphot5.tar.gz``, see the "Create a grid of stellar models" page of the documentation).
+
+    Returns
+    -------
+    module
+        The pysynphot module.
+    """
+    cdbs = os.environ.get("PYSYN_CDBS")
+    if not cdbs:
+        raise EnvironmentError(
+            "Loading PHOENIX models with pysynphot (use_pymsg=False) requires the PYSYN_CDBS "
+            "environment variable, pointing to the folder that contains grid/phoenix/ "
+            "(the PHOENIX models from https://ssb.stsci.edu/trds/tarfiles/synphot5.tar.gz). "
+            "Alternatively, use MSG (use_pymsg=True).")
+    if not os.path.isdir(os.path.join(cdbs, "grid", "phoenix")):
+        raise FileNotFoundError(
+            f"PYSYN_CDBS is set to '{cdbs}', but '{os.path.join(cdbs, 'grid', 'phoenix')}' does not exist. "
+            "Download and extract the PHOENIX models (https://ssb.stsci.edu/trds/tarfiles/synphot5.tar.gz) "
+            "into the PYSYN_CDBS folder.")
+    with warnings.catch_warnings():
+        # pysynphot warns at import about missing reference files that are not needed
+        # to load PHOENIX models (HST throughput, thermal and extinction tables)
+        for msg in ("No graph or component tables found", "No thermal tables found",
+                    "Extinction files not found"):
+            warnings.filterwarnings("ignore", message=msg)
+        import pysynphot as psp
+    return psp
+
+
 def load_phoenix_model(Teff, M, logG, wv_target=None, wv_edges=None, resPower_target=None,
                        wv_min_um=0.2, wv_max_um=6.0, use_pymsg=True, pymsg_specgrid=None):
     """
@@ -796,7 +1225,8 @@ def load_phoenix_model(Teff, M, logG, wv_target=None, wv_edges=None, resPower_ta
 
         return wv_target, fStarSurfPymsg
     else:
-        # load Phoenix model
+        # load Phoenix model with pysynphot (only needed for this option, so imported here)
+        psp = import_pysynphot_phoenix()
         sp = psp.Icat('phoenix', Teff, M, logG)
         # get wave and flux in expected units
         wavePhoenix = convertWave(sp.wave, 'A', 'um')
@@ -862,21 +1292,23 @@ def get_stellar_model_grid(input_para, preprocessed=False):
                                                                        use_pymsg=True)
 
     # check if the grid file exists
-    if os.path.exists(input_para["stmodfile"]):
-        print("Stellar model grid file existed! Reading it in...")
-        Teffs_grid = np.arange(Teff_range[0], Teff_range[1], input_para["Teffstep"])
-        loggs_grid = np.arange(logg_range[0], logg_range[1], input_para["loggstep"])
+    if not os.path.exists(input_para["stmodfile"]):
+        raise FileNotFoundError(
+            f"The stellar models grid file '{input_para['stmodfile']}' does not exist "
+            "(relative paths in the configuration file are relative to its folder). "
+            "It needs to be created before running the retrieval, e.g. with "
+            "create_fixedR_grid_pymsg_template.py (see the 'Create a grid of stellar models using MSG' page of the documentation)."
+        )
 
-        h5f = h5py.File(input_para["stmodfile"], 'r')
+    print("Stellar model grid file existed! Reading it in...")
+    Teffs_grid = np.arange(Teff_range[0], Teff_range[1], input_para["Teffstep"])
+    loggs_grid = np.arange(logg_range[0], logg_range[1], input_para["loggstep"])
 
-        models_grid_fixedR = h5f['model_grid'][:]
-        h5f.close()
-        print("Grid loaded, file closed.")
-    # if not, generate it
-    else:
-        pdb.set_trace()
-        print("The stellar models grid does not exist !! It needs to first be \
-              created before running this file with create_fixedR_grid_pymsg.py !!")
+    h5f = h5py.File(input_para["stmodfile"], 'r')
+
+    models_grid_fixedR = h5f['model_grid'][:]
+    h5f.close()
+    print("Grid loaded, file closed.")
 
     print("Fixed resolution model grid shape:", models_grid_fixedR.shape)
 
