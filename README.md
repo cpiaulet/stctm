@@ -16,6 +16,7 @@ Full documentation including installation instructions, run examples, and inform
 - Radica et al., 2025 ([TRAPPIST-1 c](https://ui.adsabs.harvard.edu/abs/2025ApJ...979L...5R/abstract))
 - Ahrer et al., 2025 ([GJ 3090 b](https://ui.adsabs.harvard.edu/abs/2025arXiv250420428A/abstract))
 - Piaulet-Ghorayeb et al., 2025 ([TRAPPIST-1 d](https://ui.adsabs.harvard.edu/abs/2025arXiv250808416P/abstract))
+- Adamski et al., 2026 ([TOI-1685 b](https://scixplorer.org/abs/2026arXiv261135331A/abstract))
 
 
 
@@ -69,5 +70,5 @@ If you use the **exotune** submodule, please also cite the following paper descr
 
 
 If you use MSG for your stellar models, please make sure to also cite their JOSS paper (https://doi.org/10.21105/joss.04) - in any case, please cite where you got the stellar models from. 
-You may also cite relevant papers describing the libraries that *stctm* relies on as dependencies: *NumPy*, *scipy*, *emcee*, *corner*, *astropy*, *h5py*, *matplotlib*, *pandas*, *pysynphot*, and *tqdm*.
+You may also cite relevant papers describing the libraries that *stctm* relies on as dependencies: *NumPy*, *scipy*, *emcee*, *corner*, *astropy*, *h5py*, *matplotlib*, *pandas*, *pysynphot*, *tqdm*, and *tomli*.
 

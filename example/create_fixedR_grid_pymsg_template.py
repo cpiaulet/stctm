@@ -5,14 +5,20 @@ Created on Thu May 18 12:50:31 2023
 
 @author: caroline
 Create a grid of stellar models for stellar contamination analyses using pymsg
+(or, alternatively, PHOENIX models loaded with pysynphot)
 """
 import numpy as np
 import os
 
-import pymsg as msg
 import h5py
 
-import stellar_retrieval_utilities as sru 
+import stctm.stellar_retrieval_utilities as sru 
+
+#%% Source of the stellar models
+# True: MSG (pymsg; requires the MSG_DIR environment variable)
+# False: PHOENIX models loaded with pysynphot (requires the PYSYN_CDBS environment variable,
+#        see the "Create a grid of stellar models" page of the documentation)
+use_pymsg = True
 
 #%% Stellar parameters
 
@@ -31,22 +37,28 @@ else:
 
 
 #%%
-print("Loading pymsg SpecGrid...")
-MSG_DIR = os.environ['MSG_DIR']
-GRID_DIR = os.path.join(MSG_DIR, 'data', 'grids')
+if use_pymsg:
+    import pymsg as msg
 
-specgrid_file_name = os.path.join(GRID_DIR, 'sg-Goettingen-HiRes.h5')
+    print("Loading pymsg SpecGrid...")
+    MSG_DIR = os.environ['MSG_DIR']
+    GRID_DIR = os.path.join(MSG_DIR, 'data', 'grids')
 
-specgrid = msg.SpecGrid(specgrid_file_name)
+    specgrid_file_name = os.path.join(GRID_DIR, 'sg-Goettingen-HiRes.h5')
 
-# Inspect grid parameters
+    specgrid = msg.SpecGrid(specgrid_file_name)
 
-print('Grid parameters:')
+    # Inspect grid parameters
 
-for label in specgrid.axis_labels:
-    print(f'  {label} [{specgrid.axis_x_min[label]} -> {specgrid.axis_x_max[label]}]')
+    print('Grid parameters:')
 
-print(f'  lam [{specgrid.lam_min} -> {specgrid.lam_max}]')
+    for label in specgrid.axis_labels:
+        print(f'  {label} [{specgrid.axis_x_min[label]} -> {specgrid.axis_x_max[label]}]')
+
+    print(f'  lam [{specgrid.lam_min} -> {specgrid.lam_max}]')
+else:
+    # PHOENIX models are read by pysynphot from $PYSYN_CDBS/grid/phoenix/
+    specgrid = None
 
 
 #%% Generate a grid of PHOENIX models over the prior range for the star
@@ -61,7 +73,7 @@ wv_min_um = 0.2
 wv_max_um = 5.4
 
 # stellar models grid file path
-stmodfile = "R"+str(resPower_target)+"_model_grids/"+star_name+"_pymsg.h5" 
+stmodfile = "R"+str(resPower_target)+"_model_grids/"+star_name+("_pymsg.h5" if use_pymsg else "_pysynphot.h5")
 
 print("Grid parameter ranges:")
 print("logg:", logg_range)
@@ -87,6 +99,6 @@ else:
     Teffs_grid, loggs_grid, models_grid_fixedR = sru.generate_PHOENIX_grid_fixedR(wv_template_thisR, wv_template_edges_thisR, feh=param["met"], 
                                                                                   Teff_range=Teff_range, logg_range=logg_range, 
                                                                                   Teffstep=Teffstep, loggstep=loggstep, fname_save=stmodfile, 
-                                                                                  use_pymsg = True, pymsg_specgrid=specgrid)
+                                                                                  use_pymsg=use_pymsg, pymsg_specgrid=specgrid)
     
 

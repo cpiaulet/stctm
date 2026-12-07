@@ -1,3 +1,5 @@
+.. _grid:
+
 Create a grid of stellar models using MSG
 =========================================
 
@@ -53,3 +55,31 @@ The way to specify this in the code is as follows::
 To calculate a grid of models, navigate to the folder where the run script resides, and simply run::
 
     python create_fixedR_grid_pymsg_template.py
+
+Alternative: PHOENIX models loaded with *pysynphot*
+---------------------------------------------------
+
+Instead of *MSG*, the grid can be computed from the PHOENIX stellar atlas (Allard et al.) distributed with *pysynphot*.
+This is the only case in which *stctm* uses *pysynphot*, and the only case in which the ``PYSYN_CDBS`` environment variable is needed: running retrievals only requires the grid file, and does not read ``PYSYN_CDBS``.
+
+1. **Download the PHOENIX models.**
+   *pysynphot* reads its reference data from the folder given by ``PYSYN_CDBS``, and the PHOENIX models must be in its ``grid/phoenix/`` subfolder.
+   They are distributed in ``synphot5.tar.gz`` (about 2.3 GB; see the `pysynphot installation instructions <https://pysynphot.readthedocs.io/en/latest/#installation-and-setup>`_)::
+
+       wget https://ssb.stsci.edu/trds/tarfiles/synphot5.tar.gz
+       tar -xzf synphot5.tar.gz
+
+   Then set ``PYSYN_CDBS`` to the folder that contains ``grid/phoenix/`` after extraction (i.e. the parent folder of ``grid/``), e.g.::
+
+       export PYSYN_CDBS=/path/to/folder/containing/grid/
+
+2. **Select this option in the script.**
+   In ``create_fixedR_grid_pymsg_template.py``, set::
+
+       use_pymsg = False
+
+   The *MSG* steps of the script are then skipped, and the grid is saved as ``R<resPower_target>_model_grids/<star_name>_pysynphot.h5``.
+   The stellar parameters and grid settings are chosen in the same way as above (steps 2 and 4).
+
+Note that with this option, the PHOENIX spectra are interpolated onto the wavelength array of the grid, while *MSG* integrates the spectra within each wavelength bin.
+The other files of the *pysynphot* reference data (e.g. HST throughputs) are not needed, and the corresponding *pysynphot* warnings are not shown.

@@ -73,6 +73,8 @@ instance/
 
 # Sphinx documentation
 docs/_build/
+# copied from example/ when building the docs (see docs/conf.py)
+docs/content/examples/
 
 # PyBuilder
 .pybuilder/

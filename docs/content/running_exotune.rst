@@ -44,25 +44,26 @@ In summary, as long as your input file fits one of these supported formats or yo
 Setting up an *exotune* retrieval: Run instructions
 ---------------------------------------------------
 
-The ``.toml`` file structure largely mirrors that of TLS retrievals (see :ref:`runningTLS` for folder layout). The key exotune-specific modifications are:
+The set up mirrors that of TLS retrievals (see :ref:`runningTLS` for details on ``stctm_init`` and the folder layout).
+To set up the example TRAPPIST-1 analysis, navigate to your copy of the ``example/`` directory and run::
 
-* The analysis folder is ``exotune_analysis/any_analysis_folder_name/``. Create a new folder for each project under ``exotune_analysis/``, e.g., ``template_exotune_analysis/``.
-* The default TOML file is ``template_ini_exotune.toml`` which you can use as a starting point to build your own.
-* Results are saved in ``exotune_results/``, a sibling folder to ``exotune_analysis/``. Each run produces a subfolder in ``exotune_results/``.
-* Ensure all environment variables and paths are correctly set (refer to comments at the top of the run script for requirements), copied here::
+    stctm_init exotune trappist1 --spectrum observations/TRAPPIST_1_NIRSpec/exotune_templatespectrum.csv --grid R10000_model_grids/TRAPPIST_1_pymsg.h5
 
-    # make sure your environment variables are set up (see example below)
-    # os.environ['CRDS_SERVER_URL'] = "https://jwst-crds.stsci.edu"
-    # os.environ['CRDS_PATH'] = "/home/caroline/crds_cache"
-    # os.environ['PYSYN_CDBS'] = "/home/caroline/trds"
+This creates ``exotune_analysis/trappist1/trappist1.toml`` (the configuration file, a copy of the template ``stctm/templates/template_ini_exotune.toml`` set up for the example TRAPPIST-1 spectrum), and the ``exotune_results/``, ``observations/`` and ``stellar_model_grids/`` folders if they do not exist yet.
+To start from a time series of spectra instead (see below), leave out ``--spectrum`` and set ``path_to_stellar_spec_ts`` in the configuration file.
+From Python, use ``stctm.init_exotune("trappist1", spectrum=..., grid=...)``.
 
-Example command to run exotune using the CLI helper, after navigating to your analysis folder::
+Results are saved in ``exotune_results/``, a sibling folder to ``exotune_analysis/``. Each run produces a new subfolder in ``exotune_results/``, whose name ends with the date and time at which the run was started (so that earlier results are never overwritten).
 
-    stctm_exotune template_ini_exotune.toml
+Example command to run exotune using the CLI helper, from the ``example/`` directory::
+
+    stctm_exotune exotune_analysis/trappist1/trappist1.toml
 
 Inputs can be edited in the TOML file or passed as command-line arguments. For instance, to switch off ``fitspot``::
 
-    stctm_exotune template_ini_exotune.toml -fitspot=0
+    stctm_exotune exotune_analysis/trappist1/trappist1.toml -fitspot=0
+
+As for TLS retrievals, parameters modified from the command line are also written into the copy of the TOML file saved with the results, and you can run *exotune* retrievals from Python (see :ref:`pythoninterface`).
 
 Modifying the TOML file to make it your own
 -------------------------------------------
@@ -80,7 +81,7 @@ Under ``[choice_of_inputs]``::
     label_obs = "test_visit"
     start_from_timeseries = false
     save_median_spectrum = false
-    path_save_median_spectrum = "../../observations/planetname/planet_outoftransit_spectrum.csv"
+    path_save_median_spectrum = "../../observations/trappist1_median_spectrum.csv"
     path_to_stellar_spec_ts = ""
 
     path_to_spec = "../../observations/TRAPPIST_1_NIRSpec/exotune_templatespectrum.csv"
@@ -96,6 +97,8 @@ Under ``[choice_of_inputs]``::
 * ``path_to_spec``: Path to single spectrum file (used if ``start_from_timeseries`` is ``false``).
 * ``spec_format``: Spectrum format string for loading into ``StellSpec``. See ``pystellspec.py`` for supported formats or to add a custom format.
 * ``stmodfile``: Path to the stellar models grid file (HDF5).
+
+Relative paths are relative to the folder of the TOML file.
 
 Preprocessing options
 ^^^^^^^^^^^^^^^^^^^^^
@@ -125,10 +128,10 @@ Under ``[saving_options]``::
 
     [saving_options]
     save_fit = true
-    res_suffix = "test_for_GitHub"
+    res_suffix = "trappist1"
 
 * ``save_fit``: ``True`` to save results in the output directory after completion.
-* ``res_suffix``: Suffix tagging the output files for identification; change for each new run.
+* ``res_suffix``: Suffix tagging the results folder and output files for identification. (Each run is saved in a new folder, named with the date and time of the run, so earlier results are never overwritten.)
 
 Stellar parameters
 ^^^^^^^^^^^^^^^^^^
@@ -255,11 +258,11 @@ Under ``[plotting]``::
 Post-processing
 ---------------
 
-By default, *exotune* generates and saves the following files to a custom directory created under ``exotune_results/``, starting with the prefix "fit". If only preprocessing is run (i.e., ``optimize_param = True``), or if the starting point is a time-series of spectra, the results from this preprocessing step will be in a folder starting with "preprocessOnly".
+By default, *exotune* generates and saves the following files to a new folder created under ``exotune_results/`` for each run, starting with the prefix "fit" and ending with the date and time of the run. If only preprocessing is run (i.e., ``optimize_param = True``), the results from this preprocessing step will be in a folder starting with "preprocessOnly" (also ending with the date and time of the run).
 
 Inputs and recordkeeping:
 
-- Copy of run script, TOML file, and ``exotune_utilities.py`` used
+- Copy of run script, TOML file (including any parameters overridden on the command line or from Python), and ``exotune_utilities.py`` used
 - Figure of the fitted spectrum
 - ``defaultparams`` CSV file with fit initial values
 
@@ -292,5 +295,7 @@ Publication-ready figures:
 - ``combo_resP..._1_2_3_sigma``: Top: fitted spectrum and intervals; Bottom: marginalized posterior distributions for component parameters
 - ``1_2_3_sigma``: Fitted spectrum with intervals using data bin integration
 - Corner plot of post-burnin samples
+
+To load these results back into Python for further post-processing (without re-running the retrieval), see :ref:`pythoninterface`.
 
 Please let me know (or create a pull request!) if there are additional outputs that would be useful defaults.
