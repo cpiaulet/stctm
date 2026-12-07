@@ -128,7 +128,7 @@
 \fancyhead[R]{}
 \renewcommand{\footrulewidth}{0.25pt}
 
-\fancyfoot[L]{\parbox[t]{0.98\headwidth}{\footnotesize{\sffamily ¿citation\_author?, (2025). STCTM:
+\fancyfoot[L]{\parbox[t]{0.98\headwidth}{\footnotesize{\sffamily ¿citation\_author?, (2026). STCTM:
 a forward modeling and retrieval framework for stellar contamination and
 stellar
 spectra. \textit{Journal of Open Source Software}, ¿VOL?(¿ISSUE?), ¿PAGE?. \url{https://doi.org/DOI unavailable}}}}
@@ -377,8 +377,8 @@ facilities such as the Hubble Space Telescope (HST) and the James Webb
 Space Telescope (JWST) is increasingly dependent on a robust accounting
 for the effects of stellar contamination, particularly for small planets
 orbiting small stars. Despite a growing awareness of the Transit Light
-Source Effect (TLSE; (Rackham et al., 2018; TRAPPIST-1 JWST Community
-Initiative et al., 2024)), the community currently lacks flexible,
+Source Effect (TLSE, Rackham et al., 2018; TRAPPIST-1 JWST Community
+Initiative et al., 2024), the community currently lacks flexible,
 open-source tools that allow for robust modeling and retrieval of
 stellar contamination signatures. Further, uncertainties in stellar
 models motivate flexible implementations with reproducible model setups
@@ -413,7 +413,10 @@ atmosphere detections.
 
 The user inputs are communicated to the code via an input \texttt{.toml}
 file for both TLSE retrievals and inferences from out-of-transit stellar
-spectra. The code follows similar phases for both types of retrievals:
+spectra. New analyses are set up with the \texttt{stctm\_init} command,
+which creates a consistent folder structure and a \texttt{.toml} file
+from a template for a given analysis name. The code follows similar
+phases for both types of retrievals:
 
 \begin{itemize}
 \tightlist
@@ -429,6 +432,13 @@ spectra. The code follows similar phases for both types of retrievals:
   publication support and reproducibility (e.g.~Zenodo)
 \end{itemize}
 
+Retrievals can be run from the command line (\texttt{stctm\_TLS},
+\texttt{stctm\_exotune}) or from Python (\texttt{stctm.run\_tls},
+\texttt{stctm.run\_exotune}), which return the posterior samples,
+best-fit models and fit statistics as Python objects for further
+analysis and custom figures. The results of finished runs can be
+reloaded in the same way, without running the MCMC again.
+
 \texttt{exotune} retrievals on out-of-transit stellar spectra have an
 additional (optional) pre-processing step, allowing users to:
 
@@ -436,9 +446,9 @@ additional (optional) pre-processing step, allowing users to:
 \tightlist
 \item
   start from a full time-series of spectra as the input (e.g.~the output
-  from Stage 3 of the \texttt{Eureka!}(Bell et al., 2022) pipeline which
-  is widely used in the community), rather than simply a pre-computed
-  stellar spectrum
+  from Stage 3 of the \texttt{Eureka!} (Bell et al., 2022) pipeline
+  which is widely used in the community), rather than simply a
+  pre-computed stellar spectrum
 \item
   exclude certain time intervals/exposures (e.g.~containing the transit)
   and wavelength ranges (e.g.~saturated regions) when computing the
@@ -448,6 +458,17 @@ additional (optional) pre-processing step, allowing users to:
 For \texttt{exotune} retrievals, an error inflation parameter can be
 leveraged to account for the often-large mismatch between the data and
 stellar models.
+
+The two types of retrievals are complementary. TLS retrievals assess
+whether a planet's transmission spectrum can be explained by stellar
+contamination alone, while \texttt{exotune} retrievals constrain the
+stellar surface from the out-of-transit stellar spectrum, independently
+of the planet, and provide an empirical estimate of the photosphere
+temperature that TLS retrievals have to assume. When the out-of-transit
+spectrum is available (e.g.~from the same JWST time series), running
+both tests whether the heterogeneities needed to explain the
+transmission spectrum are consistent with the observed stellar spectrum.
+Both types of retrievals are limited by the accuracy of stellar models.
 
 \hypertarget{documentation}{%
 \section{Documentation}\label{documentation}}
@@ -465,19 +486,19 @@ literature}\label{uses-of-stctm-in-the-literature}}
 
 \texttt{stctm} has been applied widely to the interpretation of
 transmission spectra of rocky planets and small sub-Neptunes, including
-in (Ahrer et al., 2025; Lim et al., 2023; Piaulet-Ghorayeb et al., 2025,
-2024; Radica et al., 2025; Roy et al., 2023).
+in (Adamski et al., 2026; Ahrer et al., 2025; Lim et al., 2023;
+Piaulet-Ghorayeb et al., 2025, 2024; Radica et al., 2025; Roy et al.,
+2023).
 
 \hypertarget{future-developments}{%
 \section{Future Developments}\label{future-developments}}
 
-The latest version of \texttt{stctm} at the time of writing (v2.1.1)
+The latest version of \texttt{stctm} at the time of writing (v2.2.0)
 supports MCMC retrievals on transmission spectra and on out-of-transit
-stellar spectra (\texttt{exotune}), and provides model comparison
-statistics, model and parameter samples as well as publication-ready
-figures. Future versions will expand on these functionalities to include
-user-friendly scripts tailored to post-processing only for an
-already-run retrieval (creating custom plots), as well as a Nested
+stellar spectra (\texttt{exotune}), run from the command line or from
+Python, and provides model comparison statistics, model and parameter
+samples, publication-ready figures, and the reloading of finished runs
+for custom post-processing. Future versions will include a Nested
 Sampling alternative for the retrievals. Users are encouraged to propose
 or contribute any other features.
 
@@ -502,15 +523,16 @@ retrievals of the TLSE or on out-of-transit stellar spectra:
 \section{Acknowledgements}\label{acknowledgements}}
 
 CPG thanks Warrick Ball for pre-review suggestions that improved the
-code documentation and ease of set-up for the user.\texttt{stctm} relies
-heavily on other Python libraries which include \texttt{numpy} (Harris
-et al., 2020), \texttt{scipy} (Virtanen et al., 2020), \texttt{astropy}
-(Astropy Collaboration et al., 2018, 2013), \texttt{matplotlib} (Hunter,
-2007), \texttt{pandas}(team, 2020), \texttt{emcee}(Foreman-Mackey et
-al., 2013), \texttt{corner} (Foreman-Mackey, 2016), and
-\texttt{pysynphot} (Horne, 2013). Users are also strongly encouraged to
-use \texttt{msg}(Townsend \& Lopez, 2023) to obtain the grids of stellar
-models used in the inference step.
+code documentation and ease of set-up for the user. \texttt{stctm}
+relies heavily on other Python libraries which include \texttt{numpy}
+(Harris et al., 2020), \texttt{scipy} (Virtanen et al., 2020),
+\texttt{astropy} (Astropy Collaboration et al., 2018, 2013),
+\texttt{matplotlib} (Hunter, 2007), \texttt{pandas} (The pandas
+development team, 2020), \texttt{emcee} (Foreman-Mackey et al., 2013),
+\texttt{corner} (Foreman-Mackey, 2016), and \texttt{pysynphot} (Horne,
+2013). Users are also strongly encouraged to use \texttt{msg} (Townsend
+\& Lopez, 2023) to obtain the grids of stellar models used in the
+inference step.
 
 CPG also acknowledges support from the E. Margaret Burbidge Prize
 Postdoctoral Fellowship from the Brinson Foundation. She thanks R.
@@ -523,15 +545,21 @@ shape \texttt{stctm}.
 
 \hypertarget{refs}{}
 \begin{CSLReferences}{1}{0}
+\leavevmode\hypertarget{ref-Adamski:2026}{}%
+Adamski, H., Schlichting, H. E., Benneke, B., Coulombe, L.-P., Raul, E.,
+Radica, M., Piaulet-Ghorayeb, C., Roy, P.-A., Komacek, T. D., Cadieux,
+C., \& others. (2026). {A Featureless JWST NIRISS/SOSS Spectrum Reveals
+No Primary Atmosphere on the Hot Super-Earth TOI-1685b and Suggests
+Sequestration of Light Elements in the Interior}. \emph{arXiv e-Prints},
+arXiv:2611.35331. \url{https://doi.org/10.48550/arXiv.2611.35331}
+
 \leavevmode\hypertarget{ref-Ahrer:2025}{}%
-Ahrer, E.-M., Radica, M., Piaulet-Ghorayeb, C., Raul, E., Wiser, L. S.,
-Welbanks, L., Acuna, L., Allart, R., Coulombe, L.-P., Louca, A. J.,
-MacDonald, R. J., Saidel, M., Evans-Soma, T. M., Benneke, B., Christie,
-D., Beatty, T. G., Cadieux, C., Cloutier, R., Doyon, R., \ldots{}
-Schlichting, H. E. (2025). Escaping helium and a highly muted spectrum
-suggest a metal-enriched atmosphere on sub-neptune GJ3090b from JWST
-transit spectroscopy. \emph{arXiv e-Prints}, arXiv:2504.20428.
-\url{https://doi.org/10.48550/arXiv.2504.20428}
+Ahrer, E.-M., Radica, M., Piaulet-Ghorayeb, C., Raul, E., Wiser, L.,
+Welbanks, L., Acuña, L., Allart, R., Coulombe, L.-P., Louca, A., \&
+others. (2025). {Escaping Helium and a Highly Muted Spectrum Suggest a
+Metal-enriched Atmosphere on Sub-Neptune GJ 3090 b from JWST Transit
+Spectroscopy}. \emph{The Astrophysical Journal Letters}, \emph{985}(1),
+L10. \url{https://doi.org/10.3847/2041-8213/add010}
 
 \leavevmode\hypertarget{ref-astropy:2018}{}%
 Astropy Collaboration, Price-Whelan, A. M., Sipőcz, B. M., Günther, H.
@@ -629,12 +657,11 @@ reveals the water-rich {``steam world''} atmosphere of GJ 9827 d.
 
 \leavevmode\hypertarget{ref-PiauletGhorayeb:2025}{}%
 Piaulet-Ghorayeb, C., Benneke, B., Turbet, M., Moore, K., Roy, P.-A.,
-Lim, O., Doyon, R., Fauchez, T. J., Albert, L., Radica, M., Coulombe,
-L.-P., Lafrenière, D., Cowan, N. B., Belzile, D., Musfirat, K., Kaur,
-M., L'Heureux, A., Johnstone, D., MacDonald, R. J., \ldots{} Turner, J.
-D. (2025). Strict limits on potential secondary atmospheres on the
-temperate rocky exo-earth TRAPPIST-1 d. \emph{arXiv e-Prints}.
-\url{https://ui.adsabs.harvard.edu/abs/2024ApJ...974L..10P}
+Lim, O., Doyon, R., Fauchez, T. J., Albert, L., Radica, M., \& others.
+(2025). {Strict Limits on Potential Secondary Atmospheres on the
+Temperate Rocky Exo-Earth TRAPPIST-1 d}. \emph{The Astrophysical
+Journal}, \emph{989}(2), 181.
+\url{https://doi.org/10.3847/1538-4357/adf207}
 
 \leavevmode\hypertarget{ref-Rackham:2018}{}%
 Rackham, B. V., Apai, D., \& Giampapa, M. S. (2018). The transit light
@@ -662,7 +689,7 @@ Astrophysical Journal Letters}, \emph{954}(2), L52.
 \url{https://doi.org/10.3847/2041-8213/acebf0}
 
 \leavevmode\hypertarget{ref-pandas:2020}{}%
-team, T. pandas development. (2020). Pandas-dev/pandas: pandas.
+The pandas development team. (2020). Pandas-dev/pandas: pandas.
 \emph{Zenodo}. \url{https://doi.org/10.5281/zenodo.3509134}
 
 \leavevmode\hypertarget{ref-Townsend:2023}{}%
