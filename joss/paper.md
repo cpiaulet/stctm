@@ -43,11 +43,14 @@ While some forward models have been developed to simulate the impact of stellar 
 
 # Main features of the code
 The user inputs are communicated to the code via an input `.toml` file for both TLSE retrievals and inferences from out-of-transit stellar spectra.
+New analyses are set up with the `stctm_init` command, which creates a consistent folder structure and a `.toml` file from a template for a given analysis name.
 The code follows similar phases for both types of retrievals:
 
 - Reading in and parsing of the inputs (data file, stellar models file, saving options, MCMC fit setup)
 - Running the MCMC fit
 - Post-processing to create diagnostic plots, record model comparison and goodness-of-fit metrics, produce publication-ready figures, and store sample spectra and parameters for post-processing and publication support and reproducibility (e.g. Zenodo)
+
+Retrievals can be run from the command line (`stctm_TLS`, `stctm_exotune`) or from Python (`stctm.run_tls`, `stctm.run_exotune`), which return the posterior samples, best-fit models and fit statistics as Python objects for further analysis and custom figures. The results of finished runs can be reloaded in the same way, without running the MCMC again.
 
 `exotune` retrievals on out-of-transit stellar spectra have an additional (optional) pre-processing step, allowing users to:
 
@@ -56,16 +59,18 @@ The code follows similar phases for both types of retrievals:
 
 For `exotune` retrievals, an error inflation parameter can be leveraged to account for the often-large mismatch between the data and stellar models.
 
+The two types of retrievals are complementary. TLS retrievals assess whether a planet's transmission spectrum can be explained by stellar contamination alone, while `exotune` retrievals constrain the stellar surface from the out-of-transit stellar spectrum, independently of the planet, and provide an empirical estimate of the photosphere temperature that TLS retrievals have to assume. When the out-of-transit spectrum is available (e.g. from the same JWST time series), running both tests whether the heterogeneities needed to explain the transmission spectrum are consistent with the observed stellar spectrum. Both types of retrievals are limited by the accuracy of stellar models.
+
 # Documentation
 The full documentation for `stctm` with installation, testing instructions, and real-data example retrievals on transmission spectra and out-of-transit stellar spectra are available at [https://stctm.readthedocs.io/](https://stctm.readthedocs.io/).
 A description of `stctm` can be found in several of the early papers that employed it (see next section).
 
 # Uses of STCTM in the literature
-`stctm` has been applied widely to the interpretation of transmission spectra of rocky planets and small sub-Neptunes, including in [@Lim2023; @Roy:2023; @PiauletGhorayeb:2024; @Radica:2025; @Ahrer:2025; @PiauletGhorayeb:2025].
+`stctm` has been applied widely to the interpretation of transmission spectra of rocky planets and small sub-Neptunes, including in [@Lim2023; @Roy:2023; @PiauletGhorayeb:2024; @Radica:2025; @Ahrer:2025; @PiauletGhorayeb:2025; @Adamski:2026].
 
 # Future Developments
-The latest version of `stctm` at the time of writing (v2.1.1) supports MCMC retrievals on transmission spectra and on out-of-transit stellar spectra (`exotune`), and provides model comparison statistics, model and parameter samples as well as publication-ready figures. 
-Future versions will expand on these functionalities to include user-friendly scripts tailored to post-processing only for an already-run retrieval (creating custom plots), as well as a Nested Sampling alternative for the retrievals.
+The latest version of `stctm` at the time of writing (v2.2.0) supports MCMC retrievals on transmission spectra and on out-of-transit stellar spectra (`exotune`), run from the command line or from Python, and provides model comparison statistics, model and parameter samples, publication-ready figures, and the reloading of finished runs for custom post-processing.
+Future versions will include a Nested Sampling alternative for the retrievals.
 Users are encouraged to propose or contribute any other features.
 
 # Similar Tools
