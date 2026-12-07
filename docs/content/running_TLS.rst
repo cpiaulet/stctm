@@ -8,7 +8,7 @@ Now that you have properly installed *stctm* and run the test case, you are read
 
 You can fit any transmission spectrum (loaded into the code as a ``TransSpec`` object) assuming any variations from a straight line are due to the transit light source effect. In its current configuration, you can fit the contributions of spots and/or faculae, varying or fixing the temperatures of the heterogeneity components, as well as fit the surface gravity used for the photosphere and/or heterogeneity models. The code has the flexibility to handle Gaussian priors on any fitted parameter as well as linear or log-uniform priors on the heterogeneity covering fractions. You obtain a range of outputs including posterior samples (parameters, spectra), run statistics for model comparison, and publication-ready plots.
 
-I will walk you through how to set up your ``.toml`` file from the example file provided in order to fit any of your needs, how to run the retrieval, and what to expect in terms of baseline outputs (that can be used for later post-processing).
+I will walk you through how to set up an analysis and its ``.toml`` file with ``stctm_init``, how to adapt it to fit any of your needs, how to run the retrieval, and what to expect in terms of baseline outputs (that can be used for later post-processing).
 
 
 
@@ -52,15 +52,38 @@ The code will then create an attribute to the object for each column in the tabl
 Run instructions
 ----------------
 
-You should follow the following folder structure, starting with a copy of the ``stctm/example/`` directory anywhere in your installation you may want to run the code.
+Setting up an analysis with ``stctm_init``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-* ``stellar_contamination_analysis/any_analysis_folder_name/``: my advice is to create a new analysis folder name under the ``stellar_contamination_analysis`` folder for each project you work on. In the example, that folder is called ``template_analysis/``.
-* In that folder, you'll need to have at least one ``.toml`` file, where you specify all the inputs following the instructions in the comments (see more information below).
-* At the same level as ``stellar_contamination_analysis/``, create a folder called ``stellar_contamination_results/``. For each of your runs, a subfolder will be added under this results directory and the run results will be saved there.
+The ``stctm_init`` command sets up the folders and the ``.toml`` configuration file of a new analysis, so that they are defined consistently for every analysis.
+To set up the example TRAPPIST-1 b analysis, navigate to your copy of the ``example/`` directory (see :ref:`installation`) and run::
 
-Here is an example one-liner to run a *stctm* retrieval from a planet spectrum, after navigating to ``stellar_contamination_analysis/template_analysis`` and in the command line::
+    stctm_init tls trappist1b --spectrum observations/TRAPPIST_1_b_NIRISS_SOSS/Visit1_Order1And2.spec --grid R10000_model_grids/TRAPPIST_1_pymsg.h5
 
-    stctm_TLS template_ini_stctm.toml
+This creates the following folders and file (folders that already exist are kept as they are)::
+
+    stellar_contamination_analysis/trappist1b/trappist1b.toml   <- configuration file
+    stellar_contamination_results/                              <- results of each run
+    observations/                                               <- spectra
+    stellar_model_grids/                                        <- stellar models grids
+
+* ``trappist1b`` is the name of the analysis: it is used for the analysis folder and the configuration file, and as the initial value of ``res_suffix`` in the configuration file. Use a new name for each project.
+* The configuration file is a copy of the template provided with *stctm* (``stctm/templates/template_ini_stctm.toml``), which is set up for the example TRAPPIST-1 b spectrum. Only the paths to the spectrum and the stellar models grid, and ``res_suffix``, are changed. For your own analyses, edit the other settings as described below.
+* ``--spectrum`` and ``--grid`` are optional. If they are not given, the configuration file points to placeholder files in ``observations/`` and ``stellar_model_grids/``, to be replaced with the paths to your files.
+* ``--dir`` sets the folder in which the analysis is set up (default: the current folder).
+* ``stctm_init`` never overwrites an existing analysis folder.
+* From Python, use ``stctm.init_tls("trappist1b", spectrum=..., grid=...)`` (see :ref:`pythoninterface`).
+
+You can also set up an analysis by hand with the same folder structure, e.g. by copying the configuration file of an earlier analysis into a new analysis folder: relative paths in the ``.toml`` file are relative to its folder, and the results folder is created automatically.
+
+Running the retrieval
+^^^^^^^^^^^^^^^^^^^^^
+
+Here is an example one-liner to run the TLS retrieval set up above, from the ``example/`` directory::
+
+    stctm_TLS stellar_contamination_analysis/trappist1b/trappist1b.toml
+
+or equivalently ``stctm_TLS trappist1b.toml`` from the analysis folder. For each run, a new subfolder is created under ``stellar_contamination_results/``, and the run results are saved there. Its name ends with the date and time at which the run was started (e.g. ``fit_fspot_ffac_..._trappist1b_20261202_15h43m31s``), so that a new run never overwrites earlier results.
 
 A few additional tips:
 
@@ -68,7 +91,10 @@ A few additional tips:
 - The path to a TOML file needs to be provided as an argument if the script is run from the command line
 - Any parameter in the TOML file can alternatively be modified from the default using the command line (instead of modifying the file). For instance, if you want to run the same fit as above, but only modify the suffix used for creating the output directory, you can do it as follows::
 
-    stctm_TLS template_ini_stctm.toml -res_suffix=second_test
+    stctm_TLS stellar_contamination_analysis/trappist1b/trappist1b.toml -res_suffix=second_test
+
+- Parameters modified from the command line are also written into the copy of the TOML file saved with the results.
+- You can also run the retrieval from a Python script or a Jupyter notebook and work with the results directly: see :ref:`pythoninterface`.
 
 Modifying the TOML file to make it your own
 -------------------------------------------
@@ -78,7 +104,7 @@ All the inputs you need to provide are specified in the ``.toml`` file.
 Setting up labels and path to spectrum file
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Under ``[paths_and_labels]``  the TOML file will look like this::
+Under ``[paths_and_labels]``  the TOML file created above looks like this::
 
     [paths_and_labels]
 
@@ -86,15 +112,15 @@ Under ``[paths_and_labels]``  the TOML file will look like this::
     spec_format = "wavemm"
     stmodfile = "../../R10000_model_grids/TRAPPIST_1_pymsg.h5"
     save_fit = true
-    res_suffix = "TRAPPIST_1_b_testINIexample"
+    res_suffix = "trappist1b"
 
 
 You can edit the set up as follows:
 
 * ``path_to_spec`` (path to your spectrum file) as well as ``spec_format`` (your spectrum is read in from your data file as a ``TransSpec`` object using the ``spec_format`` setting you choose). You can choose `basic` for `spec_format` if your spectrum already has all the right column names and wavelength in microns, or `wavemm` if the wavelengths are in millimeters - if you are not sure which option to choose, or need to add another option to read in your specific format, you can do so in ``stctm/pytransspec.py`` as documented above!
-* ``stmodfile``: the path to your stellar models grid file, in the HDF5 format
+* ``stmodfile``: the path to your stellar models grid file, in the HDF5 format (relative paths, here and for ``path_to_spec``, are relative to the folder of the TOML file)
 * ``save_fit``: ``True`` to save files to the results directory during the post-processing steps.
-* ``res_suffix``: a suffix used for all the files that will be saved as a result of this run, in the results folder. This is the identifier you can use to record information on the spectrum, the setup of the fit, etc: make sure it is unique to avoid overwriting the contents of your results folder!
+* ``res_suffix``: a suffix used for the name of the results folder of this run, and for all the files saved in it. This is the identifier you can use to record information on the spectrum, the setup of the fit, etc. (Each run is saved in a new folder, named with the date and time of the run, so earlier results are never overwritten.)
 
 Setting up the stellar parameters
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -267,7 +293,7 @@ Inputs to the code:
 
 1. Input records:
 
-* a copy of the run file that was used and of the .toml file with the specified inputs
+* a copy of the run file that was used and of the .toml file with the specified inputs (including any parameters overridden on the command line or from Python)
 * a copy of the version of ``stellar_retrieval_utilities.py`` that was used
 * a figure displaying the spectrum being fitted
 * ``defaultparams``: CSV file with the default parameters used to initialize the fit
@@ -295,5 +321,7 @@ Outputs of the code:
 * ``resP..._1_2_3_sigma`` files: fitted spectrum with the results of the fit (max-likelihood, max-probability samples, and +/- 1, 2, 3 sigma), with stellar models at higher resolution (resolving power ``target_resP``), with a log or lin scale for the wavelength axis.
 * ``1_2_3_sigma`` files: fitted spectrum with the results of the fit (max-likelihood, max-probability samples, and +/- 1, 2, 3 sigma), with stellar models all integrated within the same bins as the data, with a log or lin scale for the wavelength axis.
 * a corner plot of post-burnin samples
+
+To load these results back into Python for further post-processing (without re-running the retrieval), see :ref:`pythoninterface`.
 
 Please let me know if other things would be useful for you to have as default outputs, or feel free to create pull requests with your nice additions!

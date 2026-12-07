@@ -1,3 +1,5 @@
+.. _installation:
+
 Installation instructions
 =========================
 
@@ -9,16 +11,25 @@ Example command-line commands could look like this::
     conda create -n mystctm_env python=3.10.4
     conda activate mystctm_env
 
-You can clone *stctm* directly from GitHub and place it in your installation at the path of your choice::
+You can then install *stctm* from PyPI::
+
+    pip install stctm
+
+This installs the package, the command-line tools (``stctm_init``, ``stctm_TLS``, ``stctm_exotune``) and the configuration file templates, which is all you need to set up and run your own analyses.
+
+Alternatively, you can clone *stctm* directly from GitHub and place it in your installation at the path of your choice::
 
     git clone https://github.com/cpiaulet/stctm.git
     cd stctm
     pip install -e .
 
+This also gives you the ``example/`` directory (example spectra, installation test and example notebooks) used in the rest of this documentation, and lets you modify the code.
+If you installed *stctm* from PyPI, you can download the ``example/`` directory from the `GitHub repository <https://github.com/cpiaulet/stctm>`_ to run the examples.
+
 Dependencies
 ------------
 
-The dependencies of *stctm* are: *NumPy*, *scipy*, *emcee*, *corner*, *astropy*, *h5py*, *matplotlib*, *pandas*, *pysynphot*, and *tqdm* (for progress bar with MCMC retrievals).
+The dependencies of *stctm* are: *NumPy*, *scipy*, *emcee*, *corner*, *astropy*, *h5py*, *matplotlib*, *pandas*, *pysynphot*, *tqdm* (for progress bar with MCMC retrievals), and *tomli* (to read the TOML configuration files; only for Python < 3.11, which includes it as *tomllib*).
 
 Stellar model package installation
 ----------------------------------
@@ -46,15 +57,9 @@ I created a dummy spectrum (with only 1 point) so you can run a few-second test 
 
 #. Copy the contents of the ``example/`` directory wherever in your installation you want to run the code.
 #. Make sure you have a suitable stellar models grid at the path recommended above.
-#. Confirm that your environment paths are set up properly. Specifically, you need to have the ``CRDS_SERVER_URL``, ``CRDS_PATH``, and ``PYSYN_CDBS`` environment variables defined.
-   You can do this via the command-line (see example below for ``CRDS_PATH``)::
 
-     export CRDS_PATH=/home/yourusername/crds_cache
-
-   or in the code of the analysis file itself::
-
-     import os
-     os.environ['CRDS_PATH'] = "/home/yourusername/crds_cache"
+   No environment variables are needed to run retrievals: the stellar models are read from the grid file.
+   Environment variables are only needed to *create* a grid of stellar models: ``MSG_DIR`` for *MSG*, or ``PYSYN_CDBS`` for PHOENIX models loaded with *pysynphot* (see :ref:`grid`).
 
 #. Navigate to your copy of ``stellar_contamination_analysis/template_analysis/`` and run the following test in the command line::
 

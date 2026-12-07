@@ -5,6 +5,8 @@ build:
   os: ubuntu-22.04
   tools:
     python: "3.10"
+  apt_packages:
+    - pandoc  # needed by nbsphinx to render the example notebooks
 
 sphinx:
   configuration: docs/conf.py
